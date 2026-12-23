@@ -16,6 +16,7 @@ import { catalog as defaultCatalog } from './catalog.js';
  */
 const ANTHROPIC_FAST_MULTIPLIERS: Record<string, number> = {
   'claude-fable-5-2': 2,
+  'claude-opus-5-6': 2,
   'claude-opus-5-5': 2,
   'claude-opus-5': 2,
   'claude-opus-4-8': 2,
@@ -25,6 +26,8 @@ const ANTHROPIC_FAST_MULTIPLIERS: Record<string, number> = {
 type ServiceTierSuffix = 'fast' | 'priority' | null;
 
 const OPENAI_CODEX_TIER_MULTIPLIERS: Record<string, number> = {
+  'gpt-6.3-astra': 2,
+  'gpt-6.1-terra': 2,
   'gpt-6-astra': 2,
   'gpt-6.2-sol': 2,
   'gpt-6.1-sol': 2,
