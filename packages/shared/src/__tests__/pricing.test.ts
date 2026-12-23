@@ -217,7 +217,7 @@ describe('Fast 模式白名单', () => {
     expect(fast.estimatedCostUsd).toBeCloseTo(normal.estimatedCostUsd * 2, 3);
   });
 
-  it.each(['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna'])('Codex %s fast 应 ×2', (model) => {
+  it.each(['gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna'])('Codex %s fast 应 ×2', (model) => {
     const fast = calculateCost('openai', 'codex', `${model}-fast`, tokens);
     const normal = calculateCost('openai', 'codex', model, tokens);
     expect(fast.estimatedCostUsd).toBeCloseTo(normal.estimatedCostUsd * 2, 3);
@@ -486,5 +486,35 @@ describe('阶梯定价', () => {
       outputTokens: 1_000,
     });
     expect(r.matchedTierIndex).toBe(1);
+  });
+});
+
+describe('December pricing', () => {
+  it.each([
+    ['claude-opus-5-6', 37.2],
+    ['claude-opus-5-6-fast', 74.4],
+    ['claude-sonnet-5-6', 18.6],
+    ['claude-sonnet-5-5', 18.6],
+  ] as const)('prices both cache durations for %s', (model, expected) => {
+    const result = calculateCost('anthropic', 'claude-code', model, {
+      inputTokens: 1e6, cachedInputTokens: 1e6, outputTokens: 1e6,
+      cacheWriteTokens: 2e6, cacheWrite5mTokens: 1e6, cacheWrite1hTokens: 1e6,
+    });
+    expect(result.estimatedCostUsd).toBe(expected);
+    expect(result.costStatus).toBe('exact');
+  });
+
+  it.each([
+    ['gpt-6.3-astra', 272000, 40.1088, 60.2176],
+    ['gpt-6.1-terra', 272000, 5.0136, 7.5272],
+    ['claude-haiku-5-5', 100000, 0.501, 2.505],
+  ] as const)('counts cached input at the %s boundary', (model, limit, short, long) => {
+    const claude = model.startsWith('claude');
+    const price = (inputTokens: number) => calculateCost(
+      claude ? 'anthropic' : 'openai', claude ? 'claude-code' : 'codex', model,
+      { inputTokens, cachedInputTokens: limit, cacheWriteTokens: 0, outputTokens: 1e6 },
+    ).estimatedCostUsd;
+    expect(price(0)).toBe(short);
+    expect(price(1)).toBe(long);
   });
 });

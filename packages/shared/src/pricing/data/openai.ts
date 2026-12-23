@@ -15,6 +15,51 @@ import type { ProductPricing } from '../types.js';
 export const openai: Record<string, ProductPricing> = {
   codex: {
     models: {
+      // Verified 2026-12-23 against https://developers.openai.com/api/docs/pricing
+      'gpt-6.3-astra': {
+        currency: 'USD',
+        input_per_million: 8,
+        output_per_million: 40,
+        cached_input_per_million: 0.4,
+        cache_write_per_million: 10,
+        tiers: [
+          {
+            threshold: 272_000,
+            input_per_million: 8,
+            output_per_million: 40,
+            cached_input_per_million: 0.4,
+            cache_write_per_million: 10,
+          },
+          {
+            input_per_million: 16,
+            output_per_million: 60,
+            cached_input_per_million: 0.8,
+            cache_write_per_million: 20,
+          },
+        ],
+      },
+      'gpt-6.1-terra': {
+        currency: 'USD',
+        input_per_million: 1,
+        output_per_million: 5,
+        cached_input_per_million: 0.05,
+        cache_write_per_million: 1.25,
+        tiers: [
+          {
+            threshold: 272_000,
+            input_per_million: 1,
+            output_per_million: 5,
+            cached_input_per_million: 0.05,
+            cache_write_per_million: 1.25,
+          },
+          {
+            input_per_million: 2,
+            output_per_million: 7.5,
+            cached_input_per_million: 0.1,
+            cache_write_per_million: 2.5,
+          },
+        ],
+      },
       // ── GPT-6 系列 ──
       'gpt-6-astra': {
         currency: 'USD',

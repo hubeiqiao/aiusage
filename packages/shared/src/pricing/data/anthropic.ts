@@ -8,6 +8,56 @@ import type { ProductPricing } from '../types.js';
 export const anthropic: Record<string, ProductPricing> = {
   'claude-code': {
     models: {
+      // Verified 2026-12-23 against https://platform.claude.com/docs/en/about-claude/pricing
+      'claude-opus-5-6': {
+        currency: 'USD',
+        input_per_million: 4,
+        output_per_million: 20,
+        cached_input_per_million: 0.2,
+        cache_write_5m_per_million: 5,
+        cache_write_1h_per_million: 8,
+      },
+      'claude-sonnet-5-6': {
+        currency: 'USD',
+        input_per_million: 2,
+        output_per_million: 10,
+        cached_input_per_million: 0.1,
+        cache_write_5m_per_million: 2.5,
+        cache_write_1h_per_million: 4,
+      },
+      'claude-sonnet-5-5': {
+        currency: 'USD',
+        input_per_million: 2,
+        output_per_million: 10,
+        cached_input_per_million: 0.1,
+        cache_write_5m_per_million: 2.5,
+        cache_write_1h_per_million: 4,
+      },
+      'claude-haiku-5-5': {
+        currency: 'USD',
+        input_per_million: 0.1,
+        output_per_million: 0.5,
+        cached_input_per_million: 0.01,
+        cache_write_5m_per_million: 0.125,
+        cache_write_1h_per_million: 0.2,
+        tiers: [
+          {
+            threshold: 100_000,
+            input_per_million: 0.1,
+            output_per_million: 0.5,
+            cached_input_per_million: 0.01,
+            cache_write_5m_per_million: 0.125,
+            cache_write_1h_per_million: 0.2,
+          },
+          {
+            input_per_million: 0.5,
+            output_per_million: 2.5,
+            cached_input_per_million: 0.05,
+            cache_write_5m_per_million: 0.625,
+            cache_write_1h_per_million: 1,
+          },
+        ],
+      },
       // Verified 2026-11-11 against https://platform.claude.com/docs/en/models/fable-5-2/overview
       'claude-fable-5-2': {
         currency: 'USD',
