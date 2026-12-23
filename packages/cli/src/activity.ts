@@ -1,3 +1,4 @@
+import { codexLines, collectCodexSessionFiles, logicalCodexPath } from './scanners/codex-logs.js';
 import { open, readdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
@@ -300,7 +301,7 @@ async function scanCodexActivity(
 ): Promise<ScanResult> {
   const baseDir = options.codexDir ?? join(homedir(), '.codex');
   const acc = createAccumulator(targetDates, options.projectAliases);
-  const files = await collectCodexSessionFiles(baseDir);
+  const files = await collectCodexSessionFiles(baseDir, targetDates);
   acc.stats.filesScanned = files.length;
   await runWithConcurrency(files, FILE_CONCURRENCY, async filePath => {
     await processCodexFile(filePath, acc);
@@ -308,25 +309,14 @@ async function scanCodexActivity(
   return finalizeActivity(acc);
 }
 
-async function processCodexFile(filePath: string, acc: ActivityAccumulator): Promise<void> {
-  let fh;
-  try {
-    fh = await open(filePath, 'r');
-  } catch {
-    return;
-  }
-
-  const fallbackSessionId = basename(filePath).replace(/\.jsonl$/, '');
+async function processCodexFile(path: string, acc: ActivityAccumulator): Promise<void> {
+  const filePath = logicalCodexPath(path);
+  const fallbackSessionId = basename(filePath, '.jsonl');
   let sessionId = fallbackSessionId;
   let projectFields: ProjectFields = { project: 'unknown', projectDisplay: 'unknown' };
 
   try {
-    const rl = createInterface({
-      input: fh.createReadStream({ encoding: 'utf-8' }),
-      crlfDelay: Infinity,
-    });
-
-    for await (const line of rl) {
+    for await (const line of codexLines(path)) {
       if (!line) continue;
       if (Buffer.byteLength(line) > MAX_LINE_BYTES) continue;
 
@@ -364,8 +354,8 @@ async function processCodexFile(filePath: string, acc: ActivityAccumulator): Pro
         handleCodexEvent(record, usageDate, projectFields, sessionId, filePath, acc);
       }
     }
-  } finally {
-    await fh.close();
+  } catch (error) {
+    if (path.endsWith('.zst') || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 }
 
@@ -729,18 +719,6 @@ function addUserMessage(
 
 function acceptsDate(acc: ActivityAccumulator, usageDate: string): boolean {
   return !acc.targetDates || acc.targetDates.has(usageDate);
-}
-
-async function collectCodexSessionFiles(baseDir: string): Promise<string[]> {
-  const paths: string[] = [];
-  try {
-    const files = await readdir(join(baseDir, 'archived_sessions'));
-    for (const file of files) {
-      if (file.endsWith('.jsonl')) paths.push(join(baseDir, 'archived_sessions', file));
-    }
-  } catch { /* ignore */ }
-  await walkJsonl(join(baseDir, 'sessions'), paths);
-  return paths;
 }
 
 function getClaudeProjectDirs(configured?: string[]): string[] {

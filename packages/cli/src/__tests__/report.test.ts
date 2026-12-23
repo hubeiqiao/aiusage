@@ -482,3 +482,27 @@ describe('calculateBreakdownCost', () => {
     expect([...warnings]).toEqual(['gpt-5.6-sol 的阶梯价格已按每事件平均输入量估算。']);
   });
 });
+
+it('discovers compressed Codex history, projects and activity across local dates', async () => {
+  const { zstdCompressSync } = await import('node:zlib');
+  const { buildLocalReport } = await import('../report.js');
+  const { buildActivityReport } = await import('../activity.js');
+  const { discoverProjects } = await import('../project.js');
+  const dir = join(homeDir, '.codex', 'sessions', '2026', '12', '11');
+  await mkdir(dir, { recursive: true });
+  const records = [
+    { type: 'session_meta', payload: { id: 'test', cwd: '/work/档案' } },
+    { type: 'turn_context', payload: { model: 'gpt-6.3-astra', cwd: '/work/档案' } },
+    { type: 'event_msg', timestamp: '2026-12-12T01:00:00', payload: { type: 'user_message', message: 'test' } },
+    { type: 'event_msg', timestamp: '2026-12-12T01:00:01', payload: {
+      type: 'token_count', info: { last_token_usage: { input_tokens: 2100, cached_input_tokens: 100, output_tokens: 100 } },
+    } },
+  ];
+  await writeFile(join(dir, 'rollout-test.jsonl.zst'), zstdCompressSync(records.map(r => JSON.stringify(r)).join('\n')));
+  const report = await buildLocalReport('all', { tools: ['codex'] });
+  expect(report.daily.map(d => d.usageDate)).toEqual(['2026-12-12']);
+  expect(report.totals.totalTokens).toBe(2200);
+  const activity = await buildActivityReport('all', { dates: ['2026-12-12'] });
+  expect(activity.totals.userMessageCount).toBe(1);
+  expect(await discoverProjects()).toContainEqual(expect.objectContaining({ name: '档案' }));
+});

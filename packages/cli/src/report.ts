@@ -1,3 +1,4 @@
+import { codexLines, collectCodexSessionFiles } from './scanners/codex-logs.js';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -599,10 +600,7 @@ async function discoverCodexDates(dates: Set<string>): Promise<void> {
   ).flat();
 
   for (const filePath of files) {
-    const content = await safeReadUtf8(filePath);
-    if (!content) continue;
-
-    for (const line of content.split('\n')) {
+    for await (const line of codexLines(filePath)) {
       if (!line.trim()) continue;
       let record: { type?: string; timestamp?: string; payload?: { type?: string } };
       try {
@@ -617,22 +615,6 @@ async function discoverCodexDates(dates: Set<string>): Promise<void> {
   }
 }
 
-async function collectCodexSessionFiles(baseDir: string): Promise<string[]> {
-  const paths: string[] = [];
-
-  try {
-    const archivedFiles = await readdir(join(baseDir, 'archived_sessions'));
-    for (const file of archivedFiles) {
-      if (file.endsWith('.jsonl')) paths.push(join(baseDir, 'archived_sessions', file));
-    }
-  } catch {
-    // ignore
-  }
-
-  await walkForCodexJsonl(join(baseDir, 'sessions'), paths);
-  return paths;
-}
-
 async function walkForClaudeJsonl(dir: string, result: string[]): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
@@ -640,24 +622,6 @@ async function walkForClaudeJsonl(dir: string, result: string[]): Promise<void> 
     if (entry.isDirectory()) {
       await walkForClaudeJsonl(fullPath, result);
     } else if (entry.name.endsWith('.jsonl')) {
-      result.push(fullPath);
-    }
-  }
-}
-
-async function walkForCodexJsonl(dir: string, result: string[]): Promise<void> {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkForCodexJsonl(fullPath, result);
-    } else if (entry.name.startsWith('rollout-') && entry.name.endsWith('.jsonl')) {
       result.push(fullPath);
     }
   }
