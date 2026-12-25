@@ -173,8 +173,8 @@ export async function runDoctor(lang: Lang = 'zh'): Promise<Check[]> {
   const home = homedir();
   const tools: ToolDef[] = [
     { dirs: [join(home, '.config', 'claude', 'projects'), join(home, '.claude', 'projects')], label: 'Claude Code', exts: ['.jsonl'] },
-    { dirs: [join(home, '.codex')], label: 'Codex CLI', exts: ['.jsonl'] },
-    { dirs: [join(home, '.codex-kiro')], label: 'Codex Kiro', exts: ['.jsonl'] },
+    { dirs: [join(home, '.codex')], label: 'Codex CLI', exts: ['.jsonl', '.jsonl.zst'] },
+    { dirs: [join(home, '.codex-kiro')], label: 'Codex Kiro', exts: ['.jsonl', '.jsonl.zst'] },
     {
       dirs: [
         join(home, 'Library', 'Application Support', 'Kiro', 'User', 'globalStorage', 'kiro.kiroagent'),

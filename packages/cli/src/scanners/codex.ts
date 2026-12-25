@@ -1,8 +1,7 @@
-import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { codexLines, collectCodexSessionFiles, logicalCodexPath } from './codex-logs.js';
+import { readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { createInterface } from 'node:readline';
 import { calculateCost, type IngestBreakdown } from '@aiusage/shared';
 import { fileModifiedTs, normalizeModelName, runWithConcurrency, resolveProjectFields, type ProjectFields } from './utils.js';
 
@@ -147,7 +146,7 @@ export async function scanCodexDates(
   const tierByFile: CodexServiceTier[] = [];
   for (const baseDir of resolveCodexDirs(codexDir)) {
     const serviceTier = await detectCodexServiceTier(baseDir);
-    for (const filePath of await collectSessionFiles(baseDir)) {
+    for (const filePath of await collectCodexSessionFiles(baseDir, targetDateSet)) {
       sessionFiles.push(filePath);
       tierByFile.push(serviceTier);
     }
@@ -179,81 +178,20 @@ export async function scanCodexDates(
   );
 }
 
-/** 流式逐行读取单个 Codex JSONL 文件 */
-/**
- * 判断文件是否是「回放转储」：同一文件里出现大量 token_count 事件，
- * 且时间跨度极短（Codex 重放会话时的特征）。这类文件的事件是历史副本，
- * 计入会造成重复计费。归档目录下的文件不设体积门槛。
- */
-async function isReplayDump(filePath: string): Promise<boolean> {
-  const isArchived = filePath.includes(`${sep}archived_sessions${sep}`);
-  if (!isArchived) {
-    try {
-      const fileStat = await stat(filePath);
-      if (fileStat.size < REPLAY_SCAN_MIN_FILE_BYTES) return false;
-    } catch {
-      return false;
-    }
-  }
-
-  const input = createReadStream(filePath, { encoding: 'utf-8' });
-  try {
-    const rl = createInterface({ input, crlfDelay: Infinity });
-    let tokenEvents = 0;
-    let minTime = Number.POSITIVE_INFINITY;
-    let maxTime = 0;
-
-    for await (const line of rl) {
-      if (!line) continue;
-      if (Buffer.byteLength(line) > MAX_LINE_BYTES) continue;
-
-      let record: CodexRecord;
-      try {
-        record = JSON.parse(line);
-      } catch {
-        continue;
-      }
-
-      if (record.type !== 'event_msg') continue;
-      if (record.payload?.type !== 'token_count') continue;
-
-      const ts = parseTimestamp(record.timestamp)?.getTime();
-      if (!ts) continue;
-
-      tokenEvents += 1;
-      minTime = Math.min(minTime, ts);
-      maxTime = Math.max(maxTime, ts);
-
-      // 已经确定跨度够长 → 正常会话，无需继续读。
-      if (tokenEvents >= REPLAY_MIN_TOKEN_EVENTS && maxTime - minTime > REPLAY_MAX_SPAN_MS) {
-        return false;
-      }
-    }
-
-    return tokenEvents >= REPLAY_MIN_TOKEN_EVENTS && maxTime - minTime <= REPLAY_MAX_SPAN_MS;
-  } catch {
-    return false;
-  } finally {
-    input.destroy();
-  }
-}
-
 async function processCodexFile(
   filePath: string,
   projectAliases: Record<string, string> | undefined,
   serviceTier: CodexServiceTier,
 ): Promise<CodexUsageEvent[]> {
   const events: CodexUsageEvent[] = [];
-  // 回放/归档转储会把整段历史以近乎同一时刻重写一遍，跳过以免重复计费。
-  if (await isReplayDump(filePath)) return events;
-  const input = createReadStream(filePath, { encoding: 'utf-8' });
+  // Detect replay dumps in the same pass. Compressed size is not a proxy
+  // for the number of original JSONL bytes.
+  let bytes = 0;
+  let tokenEvents = 0;
+  let minTime = Infinity;
+  let maxTime = -Infinity;
   try {
-    const rl = createInterface({
-      input,
-      crlfDelay: Infinity,
-    });
-
-    const fileSessionId = basename(filePath, '.jsonl');
+    const fileSessionId = basename(logicalCodexPath(filePath), '.jsonl');
     const fallbackTs = await fileModifiedTs(filePath);
     const state: CodexFileState = {
       currentModel: 'unknown',
@@ -266,11 +204,13 @@ async function processCodexFile(
       childIsUserFork: false,
     };
 
-    for await (const line of rl) {
+    for await (const line of codexLines(filePath)) {
+      const lineBytes = Buffer.byteLength(line);
+      bytes += lineBytes + 1;
       if (!line) continue;
 
       // 大行保护
-      if (Buffer.byteLength(line) > MAX_LINE_BYTES) continue;
+      if (lineBytes > MAX_LINE_BYTES) continue;
 
       let record: CodexRecord;
       try {
@@ -283,6 +223,15 @@ async function processCodexFile(
       if (!payload) continue;
       const payloadModel = extractCodexModel(payload);
       const isTokenCount = record.type === 'event_msg' && payload.type === 'token_count';
+
+      if (isTokenCount) {
+        const time = parseTimestamp(record.timestamp)?.getTime();
+        if (time) {
+          tokenEvents++;
+          minTime = Math.min(minTime, time);
+          maxTime = Math.max(maxTime, time);
+        }
+      }
 
       // 子会话文件会先复制父会话历史。保持 child 的 workspace/session 状态，
       // 直到能确定自己的 turn_context，再开始计数。
@@ -407,11 +356,12 @@ async function processCodexFile(
         pricingVersion: exactEventCost !== undefined ? eventCost.pricingVersion : undefined,
       });
     }
-  } catch {
-    // 文件在扫描期间被移动、归档或损坏时跳过该文件。
-  } finally {
-    input.destroy();
+  } catch (error) {
+    if (filePath.endsWith('.zst')) throw error;
+    return [];
   }
+  if ((bytes >= REPLAY_SCAN_MIN_FILE_BYTES || filePath.includes(`${sep}archived_sessions${sep}`))
+    && tokenEvents >= REPLAY_MIN_TOKEN_EVENTS && maxTime - minTime <= REPLAY_MAX_SPAN_MS) return [];
   return events;
 }
 
@@ -625,21 +575,6 @@ function uuidV7OrderKey(id: string): string | undefined {
   return parts.join('').toLowerCase();
 }
 
-async function collectSessionFiles(baseDir: string): Promise<string[]> {
-  // 与 Codex 本身的生命周期一致：活动会话优先，归档副本随后；各目录
-  // 内按路径排序，确保重复事件的 workspace 归属稳定。
-  const activePaths: string[] = [];
-  const sessionsDir = join(baseDir, 'sessions');
-  await walkDir(sessionsDir, activePaths);
-  activePaths.sort();
-
-  const archivedPaths: string[] = [];
-  await walkDir(join(baseDir, 'archived_sessions'), archivedPaths);
-  archivedPaths.sort();
-
-  return [...activePaths, ...archivedPaths];
-}
-
 async function detectCodexServiceTier(baseDir: string): Promise<CodexServiceTier> {
   let config = '';
   try {
@@ -692,23 +627,6 @@ function applyCodexServiceTier(model: string, serviceTier: CodexServiceTier): st
     return `${model}-${serviceTier}`;
   }
   return model;
-}
-
-async function walkDir(dir: string, result: string[]): Promise<void> {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkDir(fullPath, result);
-    } else if (entry.name.endsWith('.jsonl')) {
-      result.push(fullPath);
-    }
-  }
 }
 
 function parseTimestamp(value?: string): Date | null {

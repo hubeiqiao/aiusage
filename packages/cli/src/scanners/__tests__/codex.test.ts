@@ -1,3 +1,4 @@
+import { zstdCompressSync } from 'node:zlib';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { scanCodex } from '../codex.js';
 async function writeSession(dir: string, filename: string, lines: object[]): Promise<void> {
   await mkdir(dir, { recursive: true });
   const content = lines.map((l) => JSON.stringify(l)).join('\n');
-  await writeFile(join(dir, filename), content);
+  await writeFile(join(dir, filename), filename.endsWith('.zst') ? zstdCompressSync(content) : content);
 }
 
 function tokenCountEvent(
@@ -650,7 +651,7 @@ describe('Archived Codex replay dumps', () => {
     expect(results[0].outputTokens).toBe(250);
   });
 
-  it('skips dense archived replay dumps with implausible timestamps', async () => {
+  it.each(['.jsonl', '.jsonl.zst'])('skips dense archived replay dumps (%s)', async ext => {
     const day = '2025-10-16';
     const archivedDir = join(tmpDir, 'archived_sessions');
     const sessionDir = join(tmpDir, 'sessions', '2025', '10', '16');
@@ -672,7 +673,7 @@ describe('Archived Codex replay dumps', () => {
       });
     }
 
-    await writeSession(archivedDir, 'rollout-replay.jsonl', replayLines);
+    await writeSession(archivedDir, 'rollout-replay' + ext, replayLines);
     await writeSession(sessionDir, 'rollout-real.jsonl', tokenCountEvent(
       `${day}T11:00:00.000Z`,
       { input: 3000, cached: 1000, output: 100 },
@@ -812,4 +813,32 @@ describe('ninerouter routed models', () => {
     expect(results[0].product).toBe('codex');
     expect(results[0].model).toBe('gpt-5-codex');
   });
+});
+
+describe('Zstandard Codex sessions', () => {
+  const day = '2026-12-11';
+  const tokens = { input: 300000, cached: 290000, output: 2000 };
+  const events = tokenCountEvent(day + 'T12:00:00', tokens, tokens, 'gpt-6.3-astra', '/work/中文');
+
+  it.each(['sessions', 'archived_sessions'])('prices compressed rollouts in %s', async dir => {
+    await writeSession(join(tmpDir, dir, 'nested'), 'rollout-a.jsonl.zst', events);
+    const rows = await scanCodex(day, tmpDir);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ eventCount: 1, inputTokens: 10000, cachedInputTokens: 290000,
+      outputTokens: 2000, costUSD: 0.512, pricingVersion: PRICING_VERSION });
+  });
+
+  it('deduplicates copies without session metadata and preserves independent sessions', async () => {
+    await writeSession(join(tmpDir, 'sessions'), 'a.jsonl', events);
+    await writeSession(join(tmpDir, 'archived_sessions'), 'a.jsonl.zst', events);
+    await writeSession(join(tmpDir, 'sessions'), 'b.jsonl.zst', events);
+    expect((await scanCodex(day, tmpDir))[0].eventCount).toBe(2);
+  });
+
+  it.each([Buffer.from('not a frame'), zstdCompressSync('truncated').subarray(0, 5)])(
+    'rejects unreadable archives before snapshot upload (%#)', async bytes => {
+      await writeFile(join(tmpDir, 'sessions', 'bad.jsonl.zst'), bytes);
+      await expect(scanCodex(day, tmpDir)).rejects.toThrow(/zstd/i);
+    },
+  );
 });
